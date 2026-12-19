@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Incident Response Agent</title>
+<style>
+  :root { --bg:#0f1419; --card:#1a212b; --line:#2b3542; --text:#e8edf3; --muted:#8b98a8;
+          --ok:#2ecc71; --bad:#ff5c5c; --warn:#f5a623; --info:#4da3ff; --accent:#8b7cf6; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:18px/1.5 system-ui,-apple-system,Segoe UI,sans-serif; }
+  header { display:flex; justify-content:space-between; align-items:center; padding:14px 28px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:24px; margin:0; } .chip { font-size:14px; padding:3px 12px; border-radius:20px; background:var(--line); color:var(--muted); }
+  main { display:grid; grid-template-columns:380px 1fr; gap:20px; padding:20px 28px; align-items:start; }
+  @media (max-width:1000px) { main { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px; margin-bottom:20px; }
+  .card h2 { margin:0 0 12px; font-size:15px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); }
+  .health { display:flex; align-items:center; gap:14px; font-size:30px; font-weight:700; }
+  .dot { width:22px; height:22px; border-radius:50%; background:var(--muted); } .dot.ok { background:var(--ok); box-shadow:0 0 14px var(--ok); }
+  .dot.bad { background:var(--bad); box-shadow:0 0 14px var(--bad); animation:pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity:.4; } }
+  .kv { display:grid; grid-template-columns:1fr auto; row-gap:6px; margin-top:12px; } .kv span:nth-child(odd) { color:var(--muted); }
+  button { font:inherit; font-weight:600; border:0; border-radius:10px; padding:10px 16px; cursor:pointer; color:#fff; background:#3a4658; margin:4px 6px 4px 0; }
+  button:hover { filter:brightness(1.2); } button:disabled { opacity:.4; cursor:not-allowed; }
+  button.danger { background:#c0392b; } button.go { background:#1f9d57; } button.big { font-size:22px; padding:14px 28px; }
+  .badge { display:inline-block; padding:4px 14px; border-radius:20px; font-weight:700; font-size:16px; }
+  .s-investigating { background:#1d4f8a; } .s-awaiting_approval { background:#9a6a00; } .s-rolling_back { background:#6b3fa0; }
+  .s-resolved { background:#1a7f45; } .s-failed,.s-needs_human { background:#a32d2d; } .s-rejected { background:#555; }
+  .top { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  .timer { font-size:34px; font-weight:800; font-variant-numeric:tabular-nums; } .timer small { font-size:14px; color:var(--muted); font-weight:400; }
+  .tabs button { background:transparent; border-bottom:3px solid transparent; border-radius:0; color:var(--muted); } .tabs button.on { color:var(--text); border-color:var(--accent); }
+  .step { display:flex; gap:12px; padding:10px 0; border-bottom:1px solid var(--line); animation:in .4s; } @keyframes in { from { opacity:0; transform:translateY(6px); } }
+  .step .ic { width:34px; height:34px; border-radius:50%; display:grid; place-items:center; flex:none; font-size:16px; background:var(--line); }
+  .step.tool .ic { background:#1d4f8a; } .step.thought .ic { background:#4a3a7a; } .step.diagnosis .ic { background:#1a7f45; } .step.system .ic { background:#a32d2d; }
+  .step b { font-size:16px; } .step .sub { color:var(--muted); font-size:15px; word-break:break-word; }
+  details summary { cursor:pointer; color:var(--info); font-size:14px; } pre { white-space:pre-wrap; word-break:break-word; background:#0b0f14; padding:10px; border-radius:8px; font-size:13px; max-height:240px; overflow:auto; }
+  .diag .rc { font-size:21px; font-weight:600; margin:0 0 10px; } .bar { height:14px; background:var(--line); border-radius:8px; overflow:hidden; margin:6px 0 14px; } .bar div { height:100%; background:linear-gradient(90deg,var(--warn),var(--ok)); transition:width .6s; }
+  ul { margin:6px 0 12px; padding-left:22px; } li { margin:4px 0; }
+  .banner { padding:14px 18px; border-radius:10px; font-weight:600; margin-top:12px; } .banner.ok { background:#12432b; } .banner.bad { background:#4a1d1d; } .banner.info { background:#1b2f4a; }
+  .empty { color:var(--muted); text-align:center; padding:50px 10px; font-size:20px; }
+  .md h1 { font-size:24px; } .md h2 { font-size:19px; color:var(--info); margin:18px 0 4px; text-transform:none; letter-spacing:0; } .md code { background:#0b0f14; padding:1px 6px; border-radius:5px; }
+  table { width:100%; border-collapse:collapse; font-size:15px; } td { padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; } td:first-child { color:var(--muted); white-space:nowrap; }
+</style>
+</head>
+<body>
+<header><h1>🚨 Incident Response Agent</h1><div><span class="chip" id="mode">agent: idle</span></div></header>
+<main>
+  <section>
+    <div class="card">
+      <h2>Service health &middot; payments</h2>
+      <div class="health"><div class="dot" id="dot"></div><span id="hstat">…</span></div>
+      <div class="kv">
+        <span>Error rate</span><span id="er">–</span>
+        <span>Avg latency</span><span id="lat">–</span>
+        <span>Requests (window)</span><span id="rc">–</span>
+        <span>Version</span><span id="ver">–</span>
+        <span>Deployed commit</span><span id="head" style="text-align:right;max-width:200px">–</span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Demo controls</h2>
+      <button class="danger" onclick="act('/demo/deploy_bad', this, 'Deploying bad release…')">💥 Deploy bad release</button>
+      <button onclick="act('/simulate_alert', this)">🔔 Simulate alert</button>
+      <button onclick="if(confirm('Reset the demo to a healthy state?')) act('/demo/reset', this, 'Resetting…')">♻ Reset demo</button>
+      <div class="sub" id="toast" style="color:var(--muted);margin-top:8px;min-height:22px"></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="card" id="incident"><div class="empty">No incident. System is healthy.<br>Click <b>Deploy bad release</b> to start the demo.</div></div>
+  </section>
+</main>
+
+<script>
+let tab = 'investigation', last = null, pmCache = '';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtTime = iso => iso ? new Date(iso).toLocaleTimeString() : '';
+const LABEL = {investigating:'Investigating', awaiting_approval:'Awaiting approval', rolling_back:'Rolling back',
+               resolved:'Resolved', failed:'Rollback failed', needs_human:'Needs human', rejected:'Rejected'};
+
+async function act(url, btn, msg) {
+  btn.disabled = true; if (msg) $('toast').textContent = msg;
+  try { const r = await fetch(url, {method:'POST'}); const j = await r.json(); $('toast').textContent = j.result || (j.deduplicated ? 'Incident already open' : 'Done'); }
+  catch (e) { $('toast').textContent = 'Error: ' + e; }
+  btn.disabled = false; poll();
+}
+async function decide(id, what) {
+  const body = what === 'approve' ? {approved_by:'on-call engineer'} : {reason: prompt('Reason for rejecting?') || 'not given', rejected_by:'on-call engineer'};
+  await fetch(`/incidents/${id}/${what}`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}); poll();
+}
+function md(src) {
+  const inline = t => esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`(.+?)`/g,'<code>$1</code>');
+  let out = '', inList = false;
+  for (const line of src.split('\n')) {
+    const li = line.match(/^\s*[-*] (.*)/);
+    if (li) { if (!inList) { out += '<ul>'; inList = true; } out += `<li>${inline(li[1])}</li>`; continue; }
+    if (inList) { out += '</ul>'; inList = false; }
+    if (line.startsWith('# ')) out += `<h1>${inline(line.slice(2))}</h1>`;
+    else if (line.startsWith('## ')) out += `<h2>${inline(line.slice(3))}</h2>`;
+    else if (line.trim()) out += `<p>${inline(line)}</p>`;
+  }
+  return out + (inList ? '</ul>' : '');
+}
+function download(id) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([pmCache], {type:'text/markdown'}));
+  a.download = `postmortem-incident-${id}.md`; a.click();
+}
+function stepHtml(s) {
+  const icon = {tool:'🔧', thought:'💭', diagnosis:'✅', system:'⚠️'}[s.kind] || '•';
+  let title, body = '';
+  if (s.kind === 'tool') {
+    title = `${esc(s.tool)}(${esc(Object.entries(s.input).map(([k,v]) => `${k}=${typeof v==='string' ? v.slice(0,12) : v}`).join(', '))})`;
+    body = `<details><summary>result</summary><pre>${esc(s.output.slice(0, 2500))}</pre></details>`;
+  } else if (s.kind === 'diagnosis') { title = 'Diagnosis submitted'; body = `<div class="sub">${esc(s.output)}</div>`; }
+  else { title = s.kind === 'thought' ? 'Reasoning' : 'System'; body = `<div class="sub">${esc(s.output)}</div>`; }
+  return `<div class="step ${s.kind}"><div class="ic">${icon}</div><div><b>${title}</b> <span class="sub">${fmtTime(s.ts)}</span>${body}</div></div>`;
+}
+function renderIncident(inc) {
+  const el = $('incident');
+  if (!inc) { el.innerHTML = '<div class="empty">No incident. System is healthy.<br>Click <b>Deploy bad release</b> to start the demo.</div>'; return; }
+  const end = inc.resolved_at ? new Date(inc.resolved_at) : (['resolved','rejected','failed','needs_human'].includes(inc.status) ? new Date(inc.decided_at || inc.diagnosed_at || Date.now()) : new Date());
+  const secs = Math.max(0, Math.round((end - new Date(inc.created_at)) / 1000));
+  const mm = String(Math.floor(secs/60)).padStart(2,'0'), ss = String(secs%60).padStart(2,'0');
+  const sha = (inc.suspect_sha || '').slice(0,7);
+  let body = '';
+  if (tab === 'investigation') {
+    body += inc.root_cause ? `<div class="card diag" style="background:#141b24"><h2>Diagnosis</h2>
+      <p class="rc">${esc(inc.root_cause)}</p>
+      <div>Confidence: <b>${inc.confidence}%</b></div><div class="bar"><div style="width:${inc.confidence}%"></div></div>
+      <b>Evidence</b><ul>${inc.evidence.map(e => `<li>${esc(e)}</li>`).join('')}</ul>
+      ${inc.uncertainties.length ? `<b>Not verified</b><ul>${inc.uncertainties.map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
+      <div><b>Recommended action:</b> ${esc(inc.proposed_action || '–')}</div></div>` : '';
+    if (inc.status === 'awaiting_approval') body += `<div class="card" style="border-color:var(--warn)"><h2>Human approval required</h2>
+      <div style="margin-bottom:10px">Agent proposes reverting commit <code>${esc(sha)}</code>. Nothing runs until you approve.</div>
+      <button class="go big" onclick="decide(${inc.id},'approve')">✔ Approve rollback</button>
+      <button class="danger big" onclick="decide(${inc.id},'reject')">✖ Reject</button></div>`;
+    if (inc.status === 'rolling_back') body += '<div class="banner info">Reverting commit, restarting service and verifying recovery…</div>';
+    if (inc.status === 'resolved') body += `<div class="banner ok">Resolved in ${mm}:${ss}. Error rate after rollback: ${inc.post_error_rate}%. Approved by ${esc(inc.approved_by)}.</div>`;
+    if (inc.status === 'failed') body += `<div class="banner bad">Rollback did not restore health. Escalate to a human.<pre>${esc(inc.rollback_output || '')}</pre></div>`;
+    if (inc.status === 'needs_human') body += '<div class="banner bad">Agent is not confident enough to propose a fix. A human should take over.</div>';
+    if (inc.status === 'rejected') body += `<div class="banner bad">Rollback rejected: ${esc(inc.reject_reason)}</div>`;
+    body += `<h2 style="margin-top:18px">Agent reasoning (live)</h2>${inc.steps.map(stepHtml).join('') || '<div class="sub">Starting…</div>'}`;
+  } else if (tab === 'postmortem') {
+    if (inc.postmortem) { pmCache = inc.postmortem; body = `<div style="margin-bottom:8px"><button onclick="download(${inc.id})">⬇ Download .md</button></div><div class="md">${md(inc.postmortem)}</div>`; }
+    else body = '<div class="empty">Postmortem is generated after the incident is resolved.</div>';
+  } else {
+    body = `<table>${inc.audit.map(a => `<tr><td>${fmtTime(a.ts)}</td><td><b>${esc(a.actor)}</b></td><td>${esc(a.action)} ${esc(a.detail)}</td></tr>`).join('')}</table>`;
+  }
+  el.innerHTML = `<div class="top"><div><h2 style="margin:0 0 6px">Incident #${inc.id}</h2><span class="badge s-${inc.status}">${LABEL[inc.status] || inc.status}</span>
+      <span class="chip">alert source: ${esc(inc.source)}</span></div>
+      <div class="timer">${mm}:${ss}<br><small>time since alert</small></div></div>
+    <div class="tabs" style="margin:14px 0">
+      ${['investigation','postmortem','audit'].map(t => `<button class="${tab===t?'on':''}" onclick="tab='${t}';render()">${{investigation:'Investigation',postmortem:'Postmortem',audit:'Audit log'}[t]}</button>`).join('')}</div>${body}`;
+}
+function render() {
+  if (!last) return;
+  const d = last.demo, m = d.metrics;
+  const bad = !d.up || (m && m.error_rate > last.threshold);
+  $('dot').className = 'dot ' + (d.up ? (bad ? 'bad' : 'ok') : 'bad');
+  $('hstat').textContent = !d.up ? 'DOWN' : (bad ? 'DEGRADED' : 'HEALTHY');
+  $('er').textContent = m ? m.error_rate + ' %' : '–'; $('lat').textContent = m ? m.avg_latency_ms + ' ms' : '–';
+  $('rc').textContent = m ? m.request_count : '–'; $('ver').textContent = m ? m.version : '–';
+  $('head').textContent = d.head.sha ? `${d.head.sha} ${d.head.message}` : '–';
+  const inc = last.incident;
+  $('mode').textContent = 'agent: ' + (inc && inc.llm_mode ? inc.llm_mode : 'idle');
+  const open = document.querySelector('#incident details[open]');
+  if (!open) renderIncident(inc);   // don't collapse a result the user is reading
+}
+async function poll() { try { last = await (await fetch('/api/state')).json(); render(); } catch (e) { $('hstat').textContent = 'backend unreachable'; } }
+poll(); setInterval(poll, 1500);
+</script>
+</body>
+</html>
